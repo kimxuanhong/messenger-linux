@@ -1,0 +1,56 @@
+{
+    "name": "messenger-linux",
+    "version": "1.0.0",
+    "main": "main.js",
+    "private": true,
+    "description": "Facebook Messenger desktop wrapper for Linux",
+    "homepage": "https://www.messenger.com",
+    "author": {
+        "name": "Hong Kim",
+        "email": "xuanhongkim@gmail.com"
+    },
+    "scripts": {
+        "start": "electron .",
+        "dist": "electron-builder"
+    },
+    "devDependencies": {
+        "electron": "^40.3.0",
+        "electron-builder": "^26.7.0"
+    },
+    "build": {
+        "appId": "com.messenger.linux",
+        "productName": "Messenger",
+        "files": [
+            "**/*",
+            "!build"
+        ],
+        "linux": {
+            "target": [
+                "deb"
+            ],
+            "category": "Network",
+            "icon": "build/icons",
+            "maintainer": "Hong Kim xuanhongkim@gmail.com",
+            "desktop": {
+                "entry": {
+                    "Name": "Messenger",
+                    "Comment": "Facebook Messenger for Linux",
+                    "GenericName": "Instant Messenger",
+                    "Keywords": "chat;messenger;facebook;",
+                    "Categories": "Network;InstantMessaging;",
+                    "StartupWMClass": "messenger-linux"
+                }
+            }
+        },
+        "deb": {
+            "depends": [
+                "libgtk-3-0",
+                "libnotify4",
+                "libnss3",
+                "libxss1",
+                "libxtst6",
+                "xdg-utils"
+            ]
+        }
+    }
+}
