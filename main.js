@@ -4,28 +4,19 @@ const path = require('path')
 let win = null
 let tray = null
 
-// User Agent giống Chrome Linux
 const CHROME_UA =
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
-// Ngăn chặn mở nhiều instance
 const gotTheLock = app.requestSingleInstanceLock()
 
 if (!gotTheLock) {
-    // Nếu đã có instance khác đang chạy, thoát ngay
     app.quit()
 } else {
-    // Khi có instance thứ 2 cố mở, focus vào instance đầu tiên
-    app.on('second-instance', (event, commandLine, workingDirectory) => {
-        if (win) {
-            if (win.isMinimized()) win.restore()
-            if (!win.isVisible()) win.show()
-            win.focus()
-        }
+    app.on('second-instance', () => {
+        showAndFocusWindow()
     })
 
     app.disableHardwareAcceleration()
-
     app.commandLine.appendSwitch('disable-renderer-backgrounding')
     app.commandLine.appendSwitch('disable-background-timer-throttling')
 
@@ -43,7 +34,6 @@ if (!gotTheLock) {
         })
 
         win.setMenu(null)
-
         win.webContents.setUserAgent(CHROME_UA)
         win.loadURL('https://www.messenger.com')
 
@@ -51,17 +41,26 @@ if (!gotTheLock) {
             win.show()
         })
 
-        // Inject notification interceptor vào page context mỗi khi page load
+        // Bắt console-message từ injected script
+        win.webContents.on('console-message', (event, level, message) => {
+            if (message.startsWith('__MESSENGER_NOTIF__:')) {
+                try {
+                    const data = JSON.parse(message.substring('__MESSENGER_NOTIF__:'.length))
+                    showNativeNotification(data)
+                } catch (e) {
+                    console.error('[Messenger-Linux] Failed to parse notification:', e)
+                }
+            }
+        })
+
         win.webContents.on('did-finish-load', () => {
             injectNotificationInterceptor()
         })
 
-        // Re-inject khi navigate trong page (SPA)
         win.webContents.on('did-navigate-in-page', () => {
             injectNotificationInterceptor()
         })
 
-        // Hide khi bấm nút X (không thoát)
         win.on('close', (e) => {
             if (!app.isQuiting) {
                 e.preventDefault()
@@ -70,61 +69,51 @@ if (!gotTheLock) {
         })
     }
 
-    /**
-     * Inject script trực tiếp vào page context (bypass contextIsolation)
-     * để bắt Notification API mà Messenger gọi.
-     */
     function injectNotificationInterceptor() {
         if (!win || win.isDestroyed()) return
 
         const script = `
       (function() {
-        // Tránh inject nhiều lần
         if (window.__messengerNotifInjected) return;
         window.__messengerNotifInjected = true;
 
-        const OrigNotification = window.Notification;
+        var OrigNotification = window.Notification;
 
-        // Override Notification constructor
         function MessengerNotification(title, options) {
           options = options || {};
-          window.postMessage({
-            type: '__messenger_notification__',
-            title: title || '',
-            body: options.body || '',
-            icon: options.icon || '',
-            tag: options.tag || '',
-            data: options.data || null
-          }, '*');
-
-          // Tạo notification gốc nhưng silent (để Messenger không báo lỗi)
           try {
-            return new OrigNotification(title, Object.assign({}, options, { silent: true }));
-          } catch(e) {
-            // Fallback: trả về object giả nếu Notification gốc fail
-            return {
-              close: function(){},
-              addEventListener: function(){},
-              removeEventListener: function(){},
-              onclick: null,
-              onclose: null,
-              onerror: null,
-              onshow: null,
-              title: title,
-              body: options.body || ''
-            };
-          }
+            console.log('__MESSENGER_NOTIF__:' + JSON.stringify({
+              title: title || '',
+              body: options.body || '',
+              icon: options.icon || '',
+              tag: options.tag || ''
+            }));
+          } catch(e) {}
+
+          var self = this;
+          self.title = title;
+          self.body = options.body || '';
+          self.icon = options.icon || '';
+          self.tag = options.tag || '';
+          self.close = function(){};
+          self.addEventListener = function(){};
+          self.removeEventListener = function(){};
+          self.onclick = null;
+          self.onclose = null;
+          self.onerror = null;
+          self.onshow = null;
+          setTimeout(function() {
+            if (typeof self.onshow === 'function') self.onshow();
+          }, 10);
         }
 
-        // Copy static properties từ Notification gốc
         MessengerNotification.permission = 'granted';
-        MessengerNotification.requestPermission = function(callback) {
+        MessengerNotification.requestPermission = function(cb) {
           var p = Promise.resolve('granted');
-          if (callback) callback('granted');
+          if (cb) cb('granted');
           return p;
         };
-        MessengerNotification.maxActions = OrigNotification.maxActions || 0;
-        MessengerNotification.prototype = OrigNotification.prototype;
+        MessengerNotification.maxActions = 0;
 
         Object.defineProperty(window, 'Notification', {
           value: MessengerNotification,
@@ -132,24 +121,24 @@ if (!gotTheLock) {
           configurable: true
         });
 
-        // Intercept ServiceWorker showNotification (nếu Messenger dùng SW)
         if (navigator.serviceWorker) {
-          var origGetRegistration = navigator.serviceWorker.getRegistration;
-          if (origGetRegistration) {
+          var origGetReg = navigator.serviceWorker.getRegistration;
+          if (origGetReg) {
             navigator.serviceWorker.getRegistration = function() {
-              return origGetRegistration.apply(this, arguments).then(function(reg) {
+              return origGetReg.apply(this, arguments).then(function(reg) {
                 if (reg && reg.showNotification) {
                   var origShow = reg.showNotification.bind(reg);
-                  reg.showNotification = function(title, options) {
-                    options = options || {};
-                    window.postMessage({
-                      type: '__messenger_notification__',
-                      title: title || '',
-                      body: options.body || '',
-                      icon: options.icon || '',
-                      tag: options.tag || ''
-                    }, '*');
-                    return origShow(title, options);
+                  reg.showNotification = function(title, opts) {
+                    opts = opts || {};
+                    try {
+                      console.log('__MESSENGER_NOTIF__:' + JSON.stringify({
+                        title: title || '',
+                        body: opts.body || '',
+                        icon: opts.icon || '',
+                        tag: opts.tag || ''
+                      }));
+                    } catch(e) {}
+                    return origShow(title, opts);
                   };
                 }
                 return reg;
@@ -158,12 +147,12 @@ if (!gotTheLock) {
           }
         }
 
-        console.log('[Messenger-Linux] Notification interceptor injected');
+        console.log('[Messenger-Linux] Notification interceptor injected OK');
       })();
     `
 
         win.webContents.executeJavaScript(script).catch((err) => {
-            console.error('[Messenger-Linux] Failed to inject notification interceptor:', err)
+            console.error('[Messenger-Linux] Failed to inject:', err)
         })
     }
 
@@ -174,9 +163,7 @@ if (!gotTheLock) {
         const contextMenu = Menu.buildFromTemplate([
             {
                 label: 'Open',
-                click: () => {
-                    showAndFocusWindow()
-                }
+                click: () => showAndFocusWindow()
             },
             { type: 'separator' },
             {
@@ -189,32 +176,20 @@ if (!gotTheLock) {
         ])
 
         tray.setContextMenu(contextMenu)
-
-        // Click trái → mở app
-        tray.on('click', () => {
-            showAndFocusWindow()
-        })
+        tray.on('click', () => showAndFocusWindow())
     }
 
     app.whenReady().then(() => {
         app.userAgentFallback = CHROME_UA
 
-        // Auto-grant notification permission cho Messenger
-        session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-            callback(true)
-        })
-
-        session.fromPartition('persist:messenger').setPermissionRequestHandler((webContents, permission, callback) => {
-            callback(true)
-        })
+        session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(true))
+        session.fromPartition('persist:messenger').setPermissionRequestHandler((wc, perm, cb) => cb(true))
 
         createWindow()
         createTray()
     })
 
-    app.on('window-all-closed', (e) => {
-        e.preventDefault()
-    })
+    app.on('window-all-closed', (e) => e.preventDefault())
 }
 
 /* ---------------- Helpers ---------------- */
@@ -223,43 +198,29 @@ function showAndFocusWindow() {
     if (!win || win.isDestroyed()) return
     if (win.isMinimized()) win.restore()
     win.show()
-    // Trick force-focus trên Linux
     win.setAlwaysOnTop(true)
     win.focus()
     win.setAlwaysOnTop(false)
 }
 
-/* ---------------- IPC ---------------- */
-
-ipcMain.on('notify', (event, data) => {
-    const notifOptions = {
+function showNativeNotification(data) {
+    const notif = new Notification({
         title: data.title || 'Messenger',
         body: data.body || '',
         icon: path.join(__dirname, 'icon.png'),
-        urgency: 'normal',
-        actions: [{ type: 'button', text: 'Mở Messenger' }]
-    }
-
-    const notif = new Notification(notifOptions)
-
-    notif.on('click', () => {
-        console.log('[Messenger-Linux] Notification clicked')
-        showAndFocusWindow()
+        urgency: 'normal'
     })
 
-    notif.on('action', () => {
-        console.log('[Messenger-Linux] Notification action triggered')
-        showAndFocusWindow()
-    })
-
+    notif.on('click', () => showAndFocusWindow())
+    notif.on('action', () => showAndFocusWindow())
     notif.show()
-    console.log('[Messenger-Linux] Notification shown:', data.title, '-', data.body)
-})
+    console.log('[Messenger-Linux] Native notification:', data.title, '-', data.body)
+}
+
+/* ---------------- IPC ---------------- */
 
 ipcMain.on('badge', (event, count) => {
     if (tray && !tray.isDestroyed()) {
-        tray.setToolTip(
-            count > 0 ? `Messenger (${count})` : 'Messenger'
-        )
+        tray.setToolTip(count > 0 ? `Messenger (${count})` : 'Messenger')
     }
 })
