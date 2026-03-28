@@ -1,4 +1,12 @@
-const { ipcRenderer } = require('electron')
+const { ipcRenderer, contextBridge } = require('electron')
+
+// Expose API cho main world gọi được
+contextBridge.exposeInMainWorld('messengerLinux', {
+    notify: (title, body) => {
+        ipcRenderer.send('notify', { title, body })
+    },
+    badge: (count) => ipcRenderer.send('badge', count)
+})
 
 window.addEventListener('DOMContentLoaded', () => {
 

@@ -41,19 +41,7 @@ if (!gotTheLock) {
             win.show()
         })
 
-        // Bắt console-message từ injected script
-        win.webContents.on('console-message', (event, level, message) => {
-            if (message.startsWith('__MESSENGER_NOTIF__:')) {
-                try {
-                    const data = JSON.parse(message.substring('__MESSENGER_NOTIF__:'.length))
-                    showNativeNotification(data)
-                } catch (e) {
-                    console.error('[Messenger-Linux] Failed to parse notification:', e)
-                }
-            }
-        })
-
-        win.webContents.on('did-finish-load', () => {
+            win.webContents.on('did-finish-load', () => {
             injectNotificationInterceptor()
         })
 
@@ -81,14 +69,11 @@ if (!gotTheLock) {
 
         function MessengerNotification(title, options) {
           options = options || {};
-          try {
-            console.log('__MESSENGER_NOTIF__:' + JSON.stringify({
-              title: title || '',
-              body: options.body || '',
-              icon: options.icon || '',
-              tag: options.tag || ''
-            }));
-          } catch(e) {}
+          
+          // Gửi notification qua contextBridge API
+          if (window.messengerLinux) {
+            window.messengerLinux.notify(title, options.body || '');
+          }
 
           var self = this;
           self.title = title;
@@ -130,14 +115,9 @@ if (!gotTheLock) {
                   var origShow = reg.showNotification.bind(reg);
                   reg.showNotification = function(title, opts) {
                     opts = opts || {};
-                    try {
-                      console.log('__MESSENGER_NOTIF__:' + JSON.stringify({
-                        title: title || '',
-                        body: opts.body || '',
-                        icon: opts.icon || '',
-                        tag: opts.tag || ''
-                      }));
-                    } catch(e) {}
+                    if (window.messengerLinux) {
+                      window.messengerLinux.notify(title, opts.body || '');
+                    }
                     return origShow(title, opts);
                   };
                 }
@@ -147,7 +127,6 @@ if (!gotTheLock) {
           }
         }
 
-        console.log('[Messenger-Linux] Notification interceptor injected OK');
       })();
     `
 
