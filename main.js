@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, ipcMain, Notification, Menu, session } = require('electron')
+const { app, BrowserWindow, Tray, ipcMain, Notification, Menu, session, globalShortcut } = require('electron')
 const path = require('path')
 
 let win = null
@@ -144,6 +144,10 @@ if (!gotTheLock) {
                 label: 'Open',
                 click: () => showAndFocusWindow()
             },
+            {
+                label: 'Refresh',
+                click: () => refreshPage()
+            },
             { type: 'separator' },
             {
                 label: 'Exit',
@@ -166,6 +170,12 @@ if (!gotTheLock) {
 
         createWindow()
         createTray()
+
+        // Register keyboard shortcut Ctrl+R for refresh
+        const { globalShortcut } = require('electron')
+        globalShortcut.register('Control+R', () => {
+            refreshPage()
+        })
     })
 
     app.on('window-all-closed', (e) => e.preventDefault())
@@ -180,6 +190,11 @@ function showAndFocusWindow() {
     win.setAlwaysOnTop(true)
     win.focus()
     win.setAlwaysOnTop(false)
+}
+
+function refreshPage() {
+    if (!win || win.isDestroyed()) return
+    win.webContents.reload()
 }
 
 function showNativeNotification(data) {
